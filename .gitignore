@@ -1,0 +1,68 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+snapshot_test*.jpg
+rtsp_frame.jpg
+event_dump.bin
+success_frame.jpg
+event_frame_*.jpg
+*.pt
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+data/*.sqlite3-*
+
+data/evidence/
+data/nvr_channel_titles.json
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python virtual environments
+.venv*/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Backup files
+*.bak*
+*.backup*
+backups/
+
+# AI models and training data
+models/
+flood_dataset/
+runs/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.weights
+
+# CCTV evidence and recordings
+data/
+records/
+recordings/
+*.mp4
+*.avi
+*.mkv
+cctv_garbage_test.jpg
+test_garbage_result.jpg
+
+# Runtime and temporary files
+*.log
+*.sqlite
+*.sqlite3
+*.db
+health_check.json
+out.html
+
+# Production migration files
+production_migration_package/
+

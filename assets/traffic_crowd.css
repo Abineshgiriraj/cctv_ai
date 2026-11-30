@@ -1,0 +1,382 @@
+/* Styling for Traffic Detection & Crowd Detection Dashboards */
+
+.traffic-status-badge, .crowd-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    padding: 3px 8px;
+    border-radius: 6px;
+    text-transform: uppercase;
+    transition: all 0.25s ease;
+}
+
+.badge-clear {
+    color: #34d399;
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.3);
+}
+
+.badge-moderate {
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.badge-congested {
+    color: #f87171;
+    background: rgba(248, 113, 113, 0.15);
+    border: 1px solid rgba(248, 113, 113, 0.4);
+    animation: pulse-red 2s infinite ease-in-out;
+}
+
+.badge-queue {
+    color: #fb923c;
+    background: rgba(251, 146, 60, 0.15);
+    border: 1px solid rgba(251, 146, 60, 0.4);
+    animation: pulse-orange 2s infinite ease-in-out;
+}
+
+.badge-normal {
+    color: #34d399;
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.3);
+}
+
+.badge-warning {
+    color: #fbbf24;
+    background: rgba(251, 191, 36, 0.15);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    animation: pulse-orange 2s infinite ease-in-out;
+}
+
+.badge-critical {
+    color: #ef4444;
+    background: rgba(239, 68, 68, 0.2);
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    animation: pulse-red 1.5s infinite ease-in-out;
+}
+
+@keyframes pulse-red {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+    50% { box-shadow: 0 0 10px 3px rgba(239, 68, 68, 0.3); }
+}
+
+@keyframes pulse-orange {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(251, 146, 60, 0.4); }
+    50% { box-shadow: 0 0 10px 3px rgba(251, 146, 60, 0.3); }
+}
+
+/* Card metrics grid */
+.traffic-card-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    padding: 10px 12px;
+    background: rgba(15, 23, 42, 0.6);
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.traffic-metric-cell {
+    display: flex;
+    flex-direction: column;
+}
+
+.traffic-metric-cell small {
+    font-size: 0.65rem;
+    font-weight: 700;
+    color: var(--muted, #94a3b8);
+    letter-spacing: 0.04em;
+}
+
+.traffic-metric-cell .metric-val {
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #f8fafc;
+    margin-top: 1px;
+}
+
+/* Vehicle breakdown bar */
+.traffic-breakdown-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 6px 12px 10px;
+    background: rgba(15, 23, 42, 0.6);
+}
+
+.traffic-breakdown-bar span {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+}
+
+.pill-car { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); }
+.pill-bike { background: rgba(192, 132, 252, 0.15); color: #c084fc; border: 1px solid rgba(192, 132, 252, 0.25); }
+.pill-bus { background: rgba(251, 146, 60, 0.15); color: #fb923c; border: 1px solid rgba(251, 146, 60, 0.25); }
+.pill-truck { background: rgba(244, 114, 182, 0.15); color: #f472b6; border: 1px solid rgba(244, 114, 182, 0.25); }
+
+/* Crowd density progress bar */
+.crowd-density-meter {
+    padding: 0 12px 10px;
+    background: rgba(15, 23, 42, 0.6);
+}
+
+.density-bar-track {
+    width: 100%;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.density-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #34d399, #fbbf24, #ef4444);
+    transition: width 0.4s ease;
+}
+
+/* Alert banner */
+.alert-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    margin-bottom: 20px;
+    border-radius: 10px;
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    color: #fca5a5;
+    animation: fadeIn 0.3s ease;
+}
+
+.alert-banner-content {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.alert-banner-content i {
+    font-size: 1.4rem;
+    color: #ef4444;
+}
+
+.alert-banner-content b {
+    display: block;
+    color: #ffffff;
+    font-size: 0.92rem;
+    letter-spacing: 0.03em;
+}
+
+.alert-banner-content span {
+    font-size: 0.82rem;
+}
+
+.btn-dismiss {
+    background: transparent;
+    border: none;
+    color: #fca5a5;
+    font-size: 1.5rem;
+    cursor: pointer;
+    line-height: 1;
+}
+
+/* Custom Modals */
+.custom-modal-backdrop {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.75);
+    backdrop-filter: blur(5px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 16px;
+}
+
+.custom-modal-card {
+    background: #0f172a;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    width: 100%;
+    max-width: 500px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+    animation: modalPop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes modalPop {
+    from { opacity: 0; transform: scale(0.92); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+.custom-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.custom-modal-head h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    color: #ffffff;
+}
+
+.modal-close-btn {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 1.4rem;
+    cursor: pointer;
+}
+
+.modal-close-btn:hover {
+    color: #ffffff;
+}
+
+.custom-modal-body {
+    padding: 20px;
+}
+
+.form-row {
+    margin-bottom: 16px;
+}
+
+.form-row label {
+    display: block;
+    margin-bottom: 6px;
+}
+
+.form-row label b {
+    display: block;
+    font-size: 0.88rem;
+    color: #f8fafc;
+}
+
+.form-row label small {
+    display: block;
+    font-size: 0.75rem;
+    color: #94a3b8;
+    margin-top: 2px;
+}
+
+.form-row input[type="number"] {
+    width: 100%;
+    padding: 10px 12px;
+    background: #1e293b;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.form-row input[type="number"]:focus {
+    outline: none;
+    border-color: var(--primary, #2cdfff);
+    box-shadow: 0 0 0 2px rgba(44, 223, 255, 0.2);
+}
+
+.custom-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.btn-secondary {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.btn-primary {
+    background: var(--primary, #2cdfff);
+    border: none;
+    color: #04101e;
+    padding: 8px 18px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.modal-alert-note {
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    margin-top: 10px;
+}
+
+.modal-alert-note.success {
+    background: rgba(52, 211, 153, 0.15);
+    border: 1px solid rgba(52, 211, 153, 0.3);
+    color: #6ee7b7;
+}
+
+.modal-alert-note.error {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #fca5a5;
+}
+
+/* Photo evidence card enhancements */
+.violation-card.photo-clickable {
+    cursor: pointer;
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.violation-card.photo-clickable:hover {
+    transform: translateY(-2px);
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.violation-card .violation-image {
+    position: relative;
+    overflow: hidden;
+}
+
+.violation-card .violation-image::after {
+    content: "\F338  View Photo";
+    font-family: "bootstrap-icons", sans-serif;
+    position: absolute;
+    inset: 0;
+    background: rgba(4, 16, 30, 0.65);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    backdrop-filter: blur(2px);
+}
+
+.violation-card.photo-clickable:hover .violation-image::after {
+    opacity: 1;
+}
+
+.meta-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: rgba(148, 163, 184, 0.1);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    font-size: 11px;
+    font-weight: 700;
+}
