@@ -11,21 +11,21 @@ render_page_start('flood', 'Flood Detection', 'Automated CCTV road waterlogging 
         <div>
             <small>TOTAL FLOOD EVENTS</small>
             <strong id="kpiTotalEvents">0</strong>
-            <p>Confirmed incidents</p>
+            <p>AI-generated alerts</p>
         </div>
     </article>
     <article class="operator-kpi">
         <span class="kpi-icon" style="color:#f87171;background:rgba(248,113,113,0.12)"><i class="bi bi-exclamation-diamond-fill"></i></span>
         <div>
-            <small>ACTIVE WATERLOGGING</small>
+            <small>ACTIVE AI ALERTS</small>
             <strong id="kpiActiveEvents">0</strong>
-            <p>Ongoing road floods</p>
+            <p>AI alerts requiring visual review</p>
         </div>
     </article>
     <article class="operator-kpi">
         <span class="kpi-icon" style="color:#34d399;background:rgba(52,211,153,0.12)"><i class="bi bi-camera-video"></i></span>
         <div>
-            <small>CAMERAS MONITORED</small>
+            <small>CAMERAS SCHEDULED</small>
             <strong id="kpiCamerasMonitored">0</strong>
             <p id="kpiCamerasSub">Across CCTV network</p>
         </div>
@@ -103,6 +103,7 @@ render_page_start('flood', 'Flood Detection', 'Automated CCTV road waterlogging 
         <div><i class="bi bi-activity me-1 text-success"></i><b>Current Target:</b> <span id="statCurrentCam" class="font-monospace text-light">idle</span></div>
     </div>
 
+    <p class="muted">Original CCTV evidence is shown first. AI outlines are estimates, not proof of flooding. Cameras without a road ROI are screening-only. Historical alerts may use older detection rules.</p>
     <div class="report-message" id="floodStatus">Loading recent flood incident captures...</div>
 
     <!-- Captured Photo Gallery Grid -->
@@ -119,7 +120,7 @@ render_page_start('flood', 'Flood Detection', 'Automated CCTV road waterlogging 
             </div>
             <div class="camera-focus-controls">
                 <div class="btn-group btn-group-sm me-2" role="group">
-                    <button type="button" class="btn btn-primary" id="btnViewAnnotated"><i class="bi bi-layers-fill me-1"></i> WaterNet Mask</button>
+                    <button type="button" class="btn btn-primary" id="btnViewAnnotated"><i class="bi bi-layers-fill me-1"></i> AI outline</button>
                     <button type="button" class="btn btn-outline-secondary" id="btnViewOriginal"><i class="bi bi-camera me-1"></i> Original CCTV</button>
                 </div>
                 <button type="button" id="btnOpenFloodPhoto" title="Open Image In New Tab"><i class="bi bi-box-arrow-up-right"></i> Open</button>
@@ -139,4 +140,4 @@ render_page_start('flood', 'Flood Detection', 'Automated CCTV road waterlogging 
 </div>
 
 <link rel="stylesheet" href="assets/traffic_crowd.css?v=flood-1">
-<?php render_page_end(['assets/flood.js?v=waternet-1']); ?>
+<?php render_page_end(['assets/flood.js?v=waternet-2']); ?>

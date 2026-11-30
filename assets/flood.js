@@ -14,7 +14,7 @@
 
     let currentEvents = [];
     let selectedEvent = null;
-    let showingAnnotated = true;
+    let showingAnnotated = false;
     let refreshTimer = null;
 
     function getImageUrl(path, eventId, isAnnotated = true) {
@@ -57,11 +57,14 @@
 
                 const modelEl = q('#floodModelStatus');
                 if (modelEl) {
-                    modelEl.className = 'report-message success';
-                    modelEl.innerHTML = `<i class="bi bi-check-circle-fill"></i> WaterNet AI Active · Monitoring ${data.monitored_cameras || 0} online cameras in round-robin sequence (~${data.avg_inference_ms || 0}ms/frame) · ${data.active_flood_events || 0} active flood events`;
+                    const active = data.enabled && data.model_loaded;
+                    modelEl.className = active ? "report-message success" : "report-message error";
+                    modelEl.textContent = `${active ? "WaterNet monitoring" : "WaterNet inactive / unavailable"} · ${data.monitored_cameras || 0} scheduled · ${data.roi_configured_cameras || 0} cameras with ROI · ${data.active_flood_events || 0} AI alerts · verify original evidence`;
                 }
             }
         } catch (err) {
+            const el = q("#floodModelStatus");
+            if (el) { el.className = "report-message error"; el.textContent = "Monitoring status unavailable"; }
             console.warn('Could not fetch flood summary:', err);
         }
     }
@@ -123,7 +126,7 @@
                 return;
             }
 
-            if (statusEl) statusEl.textContent = `Showing ${rows.length} confirmed flood incident ${rows.length === 1 ? 'record' : 'records'}`;
+            if (statusEl) statusEl.textContent = `Showing ${rows.length} AI flood alert ${rows.length === 1 ? 'record' : 'records'}`;
 
             grid.innerHTML = rows.map((ev, idx) => {
                 const key = ev.camera_key;
@@ -138,19 +141,19 @@
 
                 const isActive = (ev.status === 'active');
                 const statusBadge = isActive 
-                    ? '<span class="badge bg-danger text-uppercase"><i class="bi bi-water me-1"></i>Active Flood</span>'
+                    ? '<span class="badge bg-danger text-uppercase"><i class="bi bi-water me-1"></i>AI alert - review</span>'
                     : '<span class="badge bg-success text-uppercase"><i class="bi bi-check-circle me-1"></i>Cleared</span>';
 
-                // Prefer annotated segmentation mask for card preview
-                const photoUrl = getImageUrl(ev.annotated_image || ev.evidence_image, ev.id, true);
-                const fallbackUrl = `${baseUrl}/analytics/flood_image/${ev.id}?type=annotated`;
+                // Preserve original evidence as the default card preview
+                const photoUrl = getImageUrl(ev.evidence_image, ev.id, false);
+                const fallbackUrl = `${baseUrl}/analytics/flood_image/${ev.id}?type=original`;
 
                 return `
                 <article class="violation-card photo-clickable" data-idx="${idx}">
                     <div class="violation-image">
                         <img src="${photoUrl}" loading="lazy" alt="WaterNet evidence" onerror="this.onerror=null; this.src='${fallbackUrl}';">
                         <span class="badge bg-dark position-absolute top-0 start-0 m-2 px-2 py-1 shadow" style="font-size:0.75rem; background:rgba(15,23,42,0.85)!important;">
-                            ${ev.water_coverage_pct.toFixed(1)}% Coverage
+                            ${ev.water_coverage_pct.toFixed(1)}% predicted coverage
                         </span>
                     </div>
                     <div class="violation-body">
@@ -189,7 +192,7 @@
 
     function openFloodModal(ev) {
         selectedEvent = ev;
-        showingAnnotated = true;
+        showingAnnotated = false;
 
         const modal = q('#floodPhotoModal');
         const modalImg = q('#floodModalImg');
@@ -201,13 +204,15 @@
         if (!modal || !modalImg) return;
 
         titleEl.textContent = `${ev.camera_name || ev.camera_key} · Flood Evidence`;
-        subtitleEl.textContent = `Water Coverage: ${ev.water_coverage_pct.toFixed(1)}% | Detected: ${ev.started_at}`;
+        subtitleEl.textContent = `Predicted coverage: ${ev.water_coverage_pct.toFixed(1)}% | Detected: ${ev.started_at}`;
 
         // HUD telemetry
         if (q('#hudCoverage')) q('#hudCoverage').textContent = `Coverage: ${ev.water_coverage_pct.toFixed(1)}%`;
-        if (q('#hudConfidence')) q('#hudConfidence').textContent = `Prob: ${ev.confidence.toFixed(2)}`;
+        if (q('#hudConfidence')) q('#hudConfidence').textContent = `Model score: ${ev.confidence.toFixed(2)}`;
         if (q('#hudDuration')) q('#hudDuration').textContent = `Inference: ${ev.inference_duration_ms.toFixed(0)} ms`;
 
+        btnOrig.className = "btn btn-primary";
+        btnAnnot.className = "btn btn-outline-secondary";
         updateModalImage();
 
         btnAnnot.onclick = () => {
@@ -240,7 +245,7 @@
         if (showingAnnotated) {
             modalImg.src = getImageUrl(selectedEvent.annotated_image || selectedEvent.evidence_image, selectedEvent.id, true);
         } else {
-            modalImg.src = getImageUrl(selectedEvent.evidence_image || selectedEvent.annotated_image, selectedEvent.id, false);
+            modalImg.src = getImageUrl(selectedEvent.evidence_image, selectedEvent.id, false);
         }
     }
 

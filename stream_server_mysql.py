@@ -75,6 +75,14 @@ flood_detector = None
 flood_worker = None
 waternet_worker = None
 
+def _waternet_snapshot(camera_key):
+    # Capture metadata and the corresponding frame reference atomically.
+    with base.lock:
+        frame = base.latest_cv_frames.get(camera_key)
+        status = dict(base.camera_status.get(camera_key, {}))
+    return frame, status
+
+
 # Initialize WaterNet detector and all-camera monitoring worker
 try:
     _waternet_det = WaterNetDetector.get_instance(
@@ -85,6 +93,8 @@ try:
         cameras_getter=lambda: Config.CAMERAS,
         frames_getter=lambda: base.latest_cv_frames,
         status_getter=lambda: base.camera_status,
+        snapshot_getter=_waternet_snapshot,
+        auto_start=getattr(Config, "FLOOD_DETECTION_ENABLED", False),
         consecutive_required=getattr(Config, "FLOOD_CONSECUTIVE_REQUIRED", 3),
         clear_consecutive_required=getattr(Config, "FLOOD_CLEAR_CONSECUTIVE_REQUIRED", 5),
         default_coverage_threshold=getattr(Config, "FLOOD_COVERAGE_THRESHOLD", 15.0),
@@ -103,7 +113,8 @@ try:
 except Exception as exc:
     log.exception("WaterNet worker initialization failed: %s", exc)
 
-if getattr(Config, "FLOOD_DETECTION_ENABLED", False):
+# Keep legacy engine available only for explicit opt-in; WaterNet is the default.
+if getattr(Config, "FLOOD_DETECTION_ENABLED", False) and os.getenv("FLOOD_LEGACY_WORKER_ENABLED", "0") == "1" and not (waternet_worker and waternet_worker._running):
     try:
         flood_detector = FloodDetector(
             model_path=getattr(Config, "FLOOD_MODEL_PATH", None),

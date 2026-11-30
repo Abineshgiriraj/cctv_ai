@@ -33,6 +33,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import pymysql
+from waternet_quality import filter_water, render_water_outline
 
 # Set thread constraints for predictable CPU performance on Windows Server
 torch.set_num_threads(2)
@@ -88,7 +89,12 @@ class WaterNetDetector:
         self.base_dir = Path(base_dir) if base_dir else Path(__file__).resolve().parent
         self.device = torch.device(device)
         self.img_size = img_size
-        self.water_threshold = water_threshold
+        self.water_threshold = float(os.getenv("WATERNET_PIXEL_THRESHOLD", "0.70"))
+        if not 0.5 <= self.water_threshold <= 0.99:
+            raise ValueError("WATERNET_PIXEL_THRESHOLD must be between 0.5 and 0.99")
+        self.min_region_confidence = float(os.getenv("WATERNET_MIN_REGION_CONFIDENCE", "0.75"))
+        if not 0.5 <= self.min_region_confidence <= 0.99:
+            raise ValueError("Invalid WATERNET_MIN_REGION_CONFIDENCE")
         self.default_coverage_threshold = default_coverage_threshold
 
         self.db_config = db_config or {
@@ -148,7 +154,14 @@ class WaterNetDetector:
             else:
                 raise ValueError("Unrecognized checkpoint format: neither dict nor nn.Module")
 
-            model.load_state_dict(state_dict, strict=False)
+            # Reject incomplete or incompatible weights instead of running random layers.
+            if isinstance(state_dict.get("state_dict"), dict):
+                state_dict = state_dict["state_dict"]
+            elif isinstance(state_dict.get("model_state_dict"), dict):
+                state_dict = state_dict["model_state_dict"]
+            if state_dict and all(k.startswith("module.") for k in state_dict):
+                state_dict = {k[7:]: v for k, v in state_dict.items()}
+            model.load_state_dict(state_dict, strict=True)
             model.to(self.device)
             model.eval()
 
@@ -259,7 +272,7 @@ class WaterNetDetector:
         tensor = torch.from_numpy(norm.transpose(2, 0, 1)).unsqueeze(0).float()
         return tensor.to(self.device), (h_orig, w_orig)
 
-    def predict(self, frame_bgr: np.ndarray) -> Tuple[np.ndarray, float, float]:
+    def predict(self, frame_bgr: np.ndarray, return_probability=False):
         """
         Executes WaterNet inference.
         Returns:
@@ -273,13 +286,19 @@ class WaterNetDetector:
         with self.lock:
             tensor, (h_orig, w_orig) = self.preprocess(frame_bgr)
             t0 = time.perf_counter()
-            with torch.no_grad():
+            with torch.inference_mode():
                 out_prob = self.model(tensor)  # (1, 1, 416, 416)
             inference_ms = (time.perf_counter() - t0) * 1000.0
 
             prob_map = out_prob.squeeze().cpu().numpy()  # (416, 416) float [0, 1]
 
-            # Binary threshold at water_threshold (0.5)
+            if not np.isfinite(prob_map).all() or prob_map.min() < 0 or prob_map.max() > 1:
+                raise ValueError("Invalid WaterNet probability map")
+            if return_probability:
+                full = cv2.resize(prob_map, (w_orig, h_orig), interpolation=cv2.INTER_LINEAR)
+                return full, inference_ms
+
+            # Backward-compatible binary prediction
             water_bin_416 = (prob_map >= self.water_threshold).astype(np.uint8)
 
             # Compute mean probability of water pixels
@@ -321,30 +340,14 @@ class WaterNetDetector:
 
         # Execute WaterNet LinkNet inference
         try:
-            water_mask, mean_prob, inference_ms = self.predict(frame)
+            probability, inference_ms = self.predict(frame, return_probability=True)
         except Exception as exc:
             log.exception("WaterNet preview inference error on %s: %s", camera_key, exc)
             return {"status": "Processing error", "error": str(exc)}
 
-        # Restrict water pixels to Road ROI
-        water_in_roi = cv2.bitwise_and(water_mask, roi_mask)
-
-        # Remove small isolated speckles (< 100 pixels)
-        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(water_in_roi, connectivity=8)
-        filtered_water_in_roi = np.zeros_like(water_in_roi)
-        for i in range(1, num_labels):
-            if stats[i, cv2.CC_STAT_AREA] >= 100:  # Noise filter threshold
-                filtered_water_in_roi[labels == i] = 255
-        water_in_roi = filtered_water_in_roi
-
+        water_in_roi, coverage_pct, mean_prob = filter_water(probability, roi_mask, self.water_threshold)
         water_pixels = int(cv2.countNonZero(water_in_roi))
-        coverage_pct = round((water_pixels / float(total_roi_pixels)) * 100.0, 2) if total_roi_pixels > 0 else 0.0
-
-        # Find contours of water region
-        contours, _ = cv2.findContours(water_in_roi, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-        # Build Annotated Frame
-        annotated = frame.copy()
+        annotated = render_water_outline(frame, water_in_roi)
 
         # 1. Draw Road ROI if configured
         if has_custom_roi:
@@ -359,24 +362,20 @@ class WaterNetDetector:
             cv2.putText(annotated, "ROAD ROI", (roi_pts[0][0] + 5, roi_pts[0][1] + 20),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
 
-        # 2. Draw Translucent Blue Water Mask Overlay & Cyan Contours
-        if water_pixels > 0:
-            colored_mask = np.zeros_like(frame)
-            colored_mask[:, :, 0] = water_in_roi  # Blue channel (BGR)
-            cv2.addWeighted(colored_mask, 0.45, annotated, 0.85, 0, annotated)
-            # Boundary line in bright cyan
-            cv2.drawContours(annotated, contours, -1, (255, 255, 0), 2)
-
-        # 3. Status determination & HUD banner
-        if coverage_pct >= cfg.get("water_coverage_threshold", self.default_coverage_threshold):
-            det_status = "Potential waterlogging detected"
-            hud_color = (0, 0, 255)  # Red
+        # A full-frame prediction is a screening result, not road coverage.
+        min_conf = max(self.min_region_confidence, float(cfg.get("min_confidence", 0.5)))
+        if not has_custom_roi:
+            det_status = "ROI not configured - screening only"
+            hud_color = (0, 165, 255)
+        elif coverage_pct >= cfg.get("water_coverage_threshold", self.default_coverage_threshold) and mean_prob >= min_conf:
+            det_status = "Suspected waterlogging - review original"
+            hud_color = (0, 165, 255)
         elif water_pixels > 0:
-            det_status = "Minor surface water / reflection"
-            hud_color = (0, 165, 255)  # Orange
+            det_status = "Possible surface water - unverified"
+            hud_color = (0, 165, 255)
         else:
-            det_status = "No floodwater detected"
-            hud_color = (0, 255, 0)  # Green
+            det_status = "No significant water detected"
+            hud_color = (0, 255, 0)
 
         hud_text = f"WATERNET (LinkNet-B4): {coverage_pct:.1f}% | PROB: {mean_prob:.2f} | {inference_ms:.0f}ms"
         cv2.rectangle(annotated, (10, 10), (w - 10, 48), (20, 20, 20), -1)

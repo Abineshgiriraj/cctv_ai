@@ -30,6 +30,7 @@ from typing import Dict, List, Optional, Tuple, Any, Callable
 import cv2
 import numpy as np
 import pymysql
+from waternet_quality import filter_water, qualifies, render_water_outline
 
 log = logging.getLogger("waternet_worker")
 
@@ -64,11 +65,15 @@ class WaterNetWorker:
         cooldown_seconds: int = 300,
         bounded_limit: int = 50,
         cycle_delay_seconds: float = 0.1,
+        snapshot_getter=None,
+        auto_start=True,
     ):
         self.detector = detector
         self.get_cameras = cameras_getter
         self.get_frames = frames_getter
         self.get_camera_status = status_getter
+        self.get_snapshot = snapshot_getter
+        self.max_frame_age = 10.0
         self.base_dir = Path(base_dir) if base_dir else Path(__file__).resolve().parent
 
         self.db_config = db_config or {
@@ -113,6 +118,8 @@ class WaterNetWorker:
             "last_prob": 0.0,
             "last_evidence_saved": 0.0,
             "last_processed_at": 0.0,
+            "last_frame_at": 0.0,
+            "observation_status": "waiting",
         })
 
         # Telemetry metrics
@@ -134,7 +141,8 @@ class WaterNetWorker:
         self._inference_durations = []
 
         # Start automatically if enabled
-        self.start()
+        if auto_start and self.detector.model_loaded:
+            self.start()
 
     def _get_db_connection(self):
         return pymysql.connect(
@@ -151,7 +159,7 @@ class WaterNetWorker:
 
     def start(self):
         with self.lock:
-            if self._running:
+            if self._running or not self.detector.model_loaded:
                 return
             self._running = True
             self.telemetry["enabled"] = True
@@ -183,7 +191,7 @@ class WaterNetWorker:
         date_dir = self.evidence_base / now.strftime("%Y") / now.strftime("%m") / now.strftime("%d")
         date_dir.mkdir(parents=True, exist_ok=True)
 
-        time_str = now.strftime("%H%M%S")
+        time_str = now.strftime("%H%M%S_%f")
         safe_key = camera_key.replace(".", "_").replace("/", "_").replace(":", "_")
         orig_filename = f"{safe_key}_{time_str}_orig.jpg"
         annot_filename = f"{safe_key}_{time_str}_annot.jpg"
@@ -192,8 +200,8 @@ class WaterNetWorker:
         annot_path = date_dir / annot_filename
 
         try:
-            cv2.imwrite(str(orig_path), frame)
-            cv2.imwrite(str(annot_path), annotated)
+            if not cv2.imwrite(str(orig_path), frame) or not cv2.imwrite(str(annot_path), annotated):
+                raise IOError("Could not save both evidence images")
 
             # Standardized relative path with forward slashes
             rel_orig = f"data/flood_evidence/{now.strftime('%Y/%m/%d')}/{orig_filename}"
@@ -329,58 +337,60 @@ class WaterNetWorker:
             try:
                 cycle_start_time = time.time()
                 all_cameras = self.get_cameras()
-                all_frames = self.get_frames()
                 cam_statuses = self.get_camera_status()
-
                 total_cams = len(all_cameras)
-                online_cams = 0
-                monitored_cams = 0
-
-                # Discover online cameras with available recent frames
-                scheduled_queue = []
-                for cam in all_cameras:
-                    key = cam["camera_key"]
-                    st = cam_statuses.get(key, {})
-                    is_connected = st.get("connected", False)
-                    frame = all_frames.get(key)
-                    if is_connected:
-                        online_cams += 1
-                    if frame is not None and frame.size > 0:
-                        scheduled_queue.append((cam, frame))
-
-                # Update live camera availability telemetry
+                online_cams = sum(bool(cam_statuses.get(c["camera_key"], {}).get("connected")) for c in all_cameras)
+                scheduled_queue = [
+                    c for c in all_cameras
+                    if cam_statuses.get(c["camera_key"], {}).get("connected")
+                    and self.detector.get_camera_config(c["camera_key"]).get("enabled", True)
+                ]
+                # Queue only camera identifiers, never old frame arrays.
+                # Prioritize previously positive cameras, then least recently checked.
+                scheduled_queue.sort(key=lambda c: (
+                    not bool(self.camera_states[c["camera_key"]]["consecutive_positive"]),
+                    self.camera_states[c["camera_key"]]["last_processed_at"],
+                ))
                 self.telemetry["total_configured"] = total_cams
                 self.telemetry["online_cameras"] = online_cams
                 self.telemetry["monitored_cameras"] = len(scheduled_queue)
-
-                # Process each camera sequentially (bounded round-robin to preserve CPU)
-                for cam, frame in scheduled_queue:
+                for cam in scheduled_queue:
                     if not self._running:
                         break
-
                     key = cam["camera_key"]
                     self.telemetry["currently_processing_key"] = key
-
-                    # Process single camera frame with WaterNet
                     try:
+                        if self.get_snapshot:
+                            frame, st = self.get_snapshot(key)
+                        else:
+                            frame = self.get_frames().get(key)
+                            st = self.get_camera_status().get(key, {})
+                        captured = st.get("last_frame_at")
+                        state = self.camera_states[key]
+                        if (not st.get("connected") or frame is None or not frame.size
+                                or not isinstance(captured, (int, float))
+                                or not 0 <= time.time() - captured <= self.max_frame_age
+                                or captured <= state["last_frame_at"]):
+                            state["observation_status"] = "waiting_for_fresh_frame"
+                            state["consecutive_positive"] = 0
+                            state["consecutive_negative"] = 0
+                            continue
+                        state["last_frame_at"] = captured
                         self._process_camera_job(cam, frame)
-                        monitored_cams += 1
                     except Exception as exc:
+                        self.camera_states[key]["observation_status"] = "processing_error"
+                        self.camera_states[key]["consecutive_positive"] = 0
+                        self.camera_states[key]["consecutive_negative"] = 0
                         log.exception("WaterNet processing error on camera %s: %s", key, exc)
-
-                    # Short yield to prevent CPU starvation
                     if self.cycle_delay_seconds > 0:
                         time.sleep(self.cycle_delay_seconds)
-
                 cycle_duration = time.time() - cycle_start_time
                 self.telemetry["currently_processing_key"] = None
                 self.telemetry["last_cycle_duration_seconds"] = round(cycle_duration, 2)
                 self.telemetry["last_run_timestamp"] = datetime.now().isoformat()
-
-                # Calculate estimated full cycle time
-                if monitored_cams > 0 and self.telemetry["avg_inference_ms"] > 0:
-                    est_sec = (total_cams * (self.telemetry["avg_inference_ms"] / 1000.0)) + (total_cams * self.cycle_delay_seconds)
-                    self.telemetry["estimated_full_cycle_seconds"] = round(est_sec, 1)
+                self.telemetry["estimated_full_cycle_seconds"] = round(
+                    len(scheduled_queue) * (self.telemetry["avg_inference_ms"] / 1000.0 + self.cycle_delay_seconds), 1
+                )
 
                 # Pause briefly between full cycles if queue was very small
                 if cycle_duration < 2.0:
@@ -402,7 +412,10 @@ class WaterNetWorker:
         # Retrieve camera specific thresholds and ROI polygon
         cfg = self.detector.get_camera_config(key)
         cov_threshold = cfg.get("water_coverage_threshold", self.default_coverage_threshold)
-        min_conf = cfg.get("min_confidence", self.default_min_confidence)
+        min_conf = max(self.detector.min_region_confidence, cfg.get("min_confidence", self.default_min_confidence))
+        if not cfg.get("enabled", True):
+            state["observation_status"] = "disabled"
+            return
         consec_req = cfg.get("consecutive_required", self.consecutive_required)
         clear_consec_req = cfg.get("clear_consecutive_required", self.clear_consecutive_required)
         cooldown_sec = cfg.get("cooldown_seconds", self.cooldown_seconds)
@@ -413,7 +426,7 @@ class WaterNetWorker:
         roi_mask, total_roi_pixels = self.detector._create_roi_mask(h, w, roi_polygon)
 
         # Run WaterNet model prediction
-        water_mask, mean_prob, inference_ms = self.detector.predict(frame)
+        probability, inference_ms = self.detector.predict(frame, return_probability=True)
 
         # Telemetry tracking for inference performance
         self.telemetry["last_inference_ms"] = round(inference_ms, 1)
@@ -423,21 +436,19 @@ class WaterNetWorker:
         self.telemetry["avg_inference_ms"] = round(float(np.mean(self._inference_durations)), 1)
         self.telemetry["total_inferences"] += 1
 
-        # Restrict water pixels to road ROI
-        water_in_roi = cv2.bitwise_and(water_mask, roi_mask)
-
-        # Remove small isolated speckles (< 100 pixels) to avoid false positives
-        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(water_in_roi, connectivity=8)
-        filtered_water_in_roi = np.zeros_like(water_in_roi)
-        for i in range(1, num_labels):
-            if stats[i, cv2.CC_STAT_AREA] >= 100:
-                filtered_water_in_roi[labels == i] = 255
-        water_in_roi = filtered_water_in_roi
-
-        water_pixels = int(cv2.countNonZero(water_in_roi))
-        coverage_pct = round((water_pixels / float(total_roi_pixels)) * 100.0, 2) if total_roi_pixels > 0 else 0.0
-
-        is_waterlogged = (coverage_pct >= cov_threshold) and (mean_prob >= min_conf or coverage_pct >= 30.0)
+        water_in_roi, coverage_pct, mean_prob = filter_water(
+            probability, roi_mask, self.detector.water_threshold
+        )
+        state["last_coverage"] = coverage_pct
+        state["last_prob"] = mean_prob
+        state["last_processed_at"] = now_ts
+        if not has_custom_roi:
+            state["observation_status"] = "roi_required"
+            state["consecutive_positive"] = 0
+            state["consecutive_negative"] = 0
+            return
+        is_waterlogged = qualifies(coverage_pct, mean_prob, cov_threshold, min_conf, has_custom_roi)
+        state["observation_status"] = "suspected_waterlogging" if is_waterlogged else "below_alert_threshold"
 
         # Update per-camera temporal state
         if is_waterlogged:
@@ -471,6 +482,8 @@ class WaterNetWorker:
                     frame, water_in_roi, roi_polygon, has_custom_roi, coverage_pct, mean_prob, inference_ms
                 )
                 orig_path, annot_path = self._save_evidence(key, frame, annotated)
+                if not orig_path or not annot_path:
+                    return
                 state["last_evidence_saved"] = now_ts
 
             # Sync event with MySQL
@@ -508,7 +521,7 @@ class WaterNetWorker:
     ) -> np.ndarray:
         """Draws road ROI, translucent water mask, cyan contours, and telemetry HUD."""
         h, w = frame.shape[:2]
-        annotated = frame.copy()
+        annotated = render_water_outline(frame, water_in_roi)
 
         # 1. Road ROI polygon
         if has_custom_roi:
@@ -518,23 +531,14 @@ class WaterNetWorker:
                 py = float(p[1])
                 x = int(px * w if px <= 1.0 else px)
                 y = int(py * h if py <= 1.0 else py)
-                pts.append([np.clip(x, 0, w - 1), np.clip(y, 0, h - 1)])
+                roi_pts.append([np.clip(x, 0, w - 1), np.clip(y, 0, h - 1)])
             cv2.polylines(annotated, [np.array(roi_pts, dtype=np.int32)], isClosed=True, color=(0, 255, 0), thickness=2)
             cv2.putText(annotated, "ROAD ROI", (roi_pts[0][0] + 5, roi_pts[0][1] + 20),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
 
-        # 2. Water overlay & contours
-        water_pixels = int(cv2.countNonZero(water_in_roi))
-        if water_pixels > 0:
-            colored_mask = np.zeros_like(frame)
-            colored_mask[:, :, 0] = water_in_roi
-            cv2.addWeighted(colored_mask, 0.45, annotated, 0.85, 0, annotated)
-            contours, _ = cv2.findContours(water_in_roi, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cv2.drawContours(annotated, contours, -1, (255, 255, 0), 2)
-
         # 3. HUD banner
         hud_color = (0, 0, 255) if coverage_pct >= 15.0 else (0, 165, 255)
-        hud_text = f"WATERLOGGING CONFIRMED: {coverage_pct:.1f}% | PROB: {mean_prob:.2f} | {inference_ms:.0f}ms"
+        hud_text = f"AI WATER PREDICTION: {coverage_pct:.1f}% | PROB: {mean_prob:.2f} | {inference_ms:.0f}ms"
         cv2.rectangle(annotated, (10, 10), (w - 10, 48), (20, 20, 20), -1)
         cv2.putText(annotated, hud_text, (20, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.65, hud_color, 2)
         return annotated
@@ -558,6 +562,9 @@ class WaterNetWorker:
         except Exception:
             pass
 
+        snap["model_loaded"] = bool(self.detector.model_loaded)
+        snap["enabled"] = bool(self._running)
+        snap["roi_configured_cameras"] = sum(bool(self.detector.get_camera_config(c["camera_key"]).get("roi_polygon")) for c in self.get_cameras())
         snap["total_flood_events"] = total_cnt
         snap["active_flood_events"] = active_cnt
         return snap
