@@ -104,11 +104,6 @@ render_page_start('flood', 'Flood Detection', 'Automated CCTV road waterlogging 
     </div>
 
     <p class="muted">Original CCTV evidence is shown first. AI outlines are estimates, not proof of flooding. Cameras without road ROI can save suspected-water alerts; coverage is full-frame, not road coverage. Historical alerts may use older detection rules.</p>
-    <details style="margin:12px 0;padding:12px;border:1px solid #294054;border-radius:10px;">
-        <summary style="cursor:pointer;font-weight:600">Live camera processing <span id="floodProgress">Loading...</span></summary>
-        <p class="muted" id="floodLiveCounts">Waiting for camera telemetry</p>
-        <div style="max-height:360px;overflow:auto"><table style="width:100%;border-collapse:collapse;text-align:left;font-size:.85rem"><thead><tr><th>Camera</th><th>Observation</th><th>Coverage</th><th>Score</th><th>Last checked</th></tr></thead><tbody id="floodLiveRows"></tbody></table></div>
-    </details>
     <div class="report-message" id="floodStatus">Loading recent flood incident captures...</div>
 
     <!-- Captured Photo Gallery Grid -->
@@ -145,4 +140,4 @@ render_page_start('flood', 'Flood Detection', 'Automated CCTV road waterlogging 
 </div>
 
 <link rel="stylesheet" href="assets/traffic_crowd.css?v=flood-1">
-<?php render_page_end(['assets/flood.js?v=waternet-3']); ?>
+<?php render_page_end(['assets/flood.js?v=waternet-4']); ?>
