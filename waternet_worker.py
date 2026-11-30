@@ -30,7 +30,7 @@ from typing import Dict, List, Optional, Tuple, Any, Callable
 import cv2
 import numpy as np
 import pymysql
-from waternet_quality import filter_water, qualifies, render_water_outline
+from waternet_quality import filter_water, screening_decision, visibility_metrics, render_water_outline
 
 log = logging.getLogger("waternet_worker")
 
@@ -120,6 +120,10 @@ class WaterNetWorker:
             "last_processed_at": 0.0,
             "last_frame_at": 0.0,
             "observation_status": "waiting",
+            "last_attempt_at": 0.0,
+            "last_inference_at": 0.0,
+            "has_roi": False,
+            "quality": None,
         })
 
         # Telemetry metrics
@@ -283,7 +287,10 @@ class WaterNetWorker:
                             json.dumps({
                                 "model": "V-FloodNet WaterNet",
                                 "backbone": "EfficientNet-B4",
-                                "auto_confirmed": True,
+                                "auto_confirmed": False,
+                                "detection_scope": "road_roi" if state.get("has_roi") else "full_frame",
+                                "verification": "operator_review_required",
+                                "pipeline": "waternet_v3",
                             }),
                         ))
                         new_id = cur.lastrowid
@@ -329,76 +336,71 @@ class WaterNetWorker:
         return "low"
 
     def _scheduler_loop(self):
-        """
-        Continuous controlled round-robin scheduler across ALL configured CCTV cameras.
-        """
-        log.info("Entering WaterNet round-robin scheduler loop.")
+        """Continuously revisit the least recently attempted eligible camera."""
+        log.info("Entering continuous all-camera WaterNet scheduler.")
         while self._running:
             try:
-                cycle_start_time = time.time()
-                all_cameras = self.get_cameras()
-                cam_statuses = self.get_camera_status()
-                total_cams = len(all_cameras)
-                online_cams = sum(bool(cam_statuses.get(c["camera_key"], {}).get("connected")) for c in all_cameras)
-                scheduled_queue = [
-                    c for c in all_cameras
-                    if cam_statuses.get(c["camera_key"], {}).get("connected")
-                    and self.detector.get_camera_config(c["camera_key"]).get("enabled", True)
-                ]
-                # Queue only camera identifiers, never old frame arrays.
-                # Prioritize previously positive cameras, then least recently checked.
-                scheduled_queue.sort(key=lambda c: (
-                    not bool(self.camera_states[c["camera_key"]]["consecutive_positive"]),
-                    self.camera_states[c["camera_key"]]["last_processed_at"],
-                ))
-                self.telemetry["total_configured"] = total_cams
-                self.telemetry["online_cameras"] = online_cams
-                self.telemetry["monitored_cameras"] = len(scheduled_queue)
-                for cam in scheduled_queue:
-                    if not self._running:
-                        break
+                cameras = list(self.get_cameras())
+                statuses = self.get_camera_status()
+                eligible = []
+                online = 0
+                for cam in cameras:
                     key = cam["camera_key"]
-                    self.telemetry["currently_processing_key"] = key
-                    try:
-                        if self.get_snapshot:
-                            frame, st = self.get_snapshot(key)
-                        else:
-                            frame = self.get_frames().get(key)
-                            st = self.get_camera_status().get(key, {})
-                        captured = st.get("last_frame_at")
-                        state = self.camera_states[key]
-                        if (not st.get("connected") or frame is None or not frame.size
-                                or not isinstance(captured, (int, float))
-                                or not 0 <= time.time() - captured <= self.max_frame_age
-                                or captured <= state["last_frame_at"]):
-                            state["observation_status"] = "waiting_for_fresh_frame"
-                            state["consecutive_positive"] = 0
-                            state["consecutive_negative"] = 0
-                            continue
+                    connected = bool(statuses.get(key, {}).get("connected"))
+                    online += int(connected)
+                    state = self.camera_states[key]
+                    enabled = self.detector.get_camera_config(key).get("enabled", True)
+                    if not enabled or not connected:
+                        state["observation_status"] = "disabled" if not enabled else "offline"
+                        state["consecutive_positive"] = 0
+                        state["consecutive_negative"] = 0
+                    else:
+                        eligible.append(cam)
+                self.telemetry["total_configured"] = len(cameras)
+                self.telemetry["online_cameras"] = online
+                self.telemetry["monitored_cameras"] = len(eligible)
+                if not eligible:
+                    self.telemetry["currently_processing_key"] = None
+                    time.sleep(1.0)
+                    continue
+                cam = min(eligible, key=lambda c: self.camera_states[c["camera_key"]]["last_attempt_at"])
+                key = cam["camera_key"]
+                state = self.camera_states[key]
+                now = time.time()
+                if now - state["last_attempt_at"] < 1.0:
+                    time.sleep(0.25)
+                    continue
+                state["last_attempt_at"] = now
+                self.telemetry["currently_processing_key"] = key
+                try:
+                    if self.get_snapshot:
+                        frame, st = self.get_snapshot(key)
+                    else:
+                        frame = self.get_frames().get(key)
+                        st = self.get_camera_status().get(key, {})
+                    captured = st.get("last_frame_at")
+                    if (not st.get("connected") or frame is None or not frame.size
+                            or not isinstance(captured, (int, float))
+                            or not 0 <= time.time() - captured <= self.max_frame_age):
+                        state["observation_status"] = "waiting_for_fresh_frame"
+                        state["consecutive_positive"] = 0
+                        state["consecutive_negative"] = 0
+                    elif captured > state["last_frame_at"]:
                         state["last_frame_at"] = captured
                         self._process_camera_job(cam, frame)
-                    except Exception as exc:
-                        self.camera_states[key]["observation_status"] = "processing_error"
-                        self.camera_states[key]["consecutive_positive"] = 0
-                        self.camera_states[key]["consecutive_negative"] = 0
-                        log.exception("WaterNet processing error on camera %s: %s", key, exc)
-                    if self.cycle_delay_seconds > 0:
-                        time.sleep(self.cycle_delay_seconds)
-                cycle_duration = time.time() - cycle_start_time
-                self.telemetry["currently_processing_key"] = None
-                self.telemetry["last_cycle_duration_seconds"] = round(cycle_duration, 2)
-                self.telemetry["last_run_timestamp"] = datetime.now().isoformat()
-                self.telemetry["estimated_full_cycle_seconds"] = round(
-                    len(scheduled_queue) * (self.telemetry["avg_inference_ms"] / 1000.0 + self.cycle_delay_seconds), 1
-                )
-
-                # Pause briefly between full cycles if queue was very small
-                if cycle_duration < 2.0:
-                    time.sleep(2.0 - cycle_duration)
-
-            except Exception as exc:
-                log.exception("Unexpected error in WaterNet scheduler loop: %s", exc)
-                time.sleep(3.0)
+                except Exception:
+                    state["observation_status"] = "processing_error"
+                    state["consecutive_positive"] = 0
+                    state["consecutive_negative"] = 0
+                    log.exception("WaterNet processing error on camera %s", key)
+                finally:
+                    self.telemetry["currently_processing_key"] = None
+                    self.telemetry["last_run_timestamp"] = datetime.now().isoformat()
+                if self.cycle_delay_seconds > 0:
+                    time.sleep(self.cycle_delay_seconds)
+            except Exception:
+                log.exception("Unexpected error in WaterNet scheduler")
+                time.sleep(2.0)
 
     def _process_camera_job(self, camera: Dict[str, Any], frame: np.ndarray):
         """
@@ -425,6 +427,17 @@ class WaterNetWorker:
         h, w = frame.shape[:2]
         roi_mask, total_roi_pixels = self.detector._create_roi_mask(h, w, roi_polygon)
 
+        state["has_roi"] = has_custom_roi
+        state["last_processed_at"] = now_ts
+        state["quality"] = visibility_metrics(frame)
+        if state["quality"]["poor_visibility"]:
+            state["observation_status"] = "poor_visibility"
+            state["last_coverage"] = None
+            state["last_prob"] = None
+            state["consecutive_positive"] = 0
+            state["consecutive_negative"] = 0
+            return
+
         # Run WaterNet model prediction
         probability, inference_ms = self.detector.predict(frame, return_probability=True)
 
@@ -435,6 +448,7 @@ class WaterNetWorker:
             self._inference_durations.pop(0)
         self.telemetry["avg_inference_ms"] = round(float(np.mean(self._inference_durations)), 1)
         self.telemetry["total_inferences"] += 1
+        state["last_inference_at"] = time.time()
 
         water_in_roi, coverage_pct, mean_prob = filter_water(
             probability, roi_mask, self.detector.water_threshold
@@ -442,13 +456,9 @@ class WaterNetWorker:
         state["last_coverage"] = coverage_pct
         state["last_prob"] = mean_prob
         state["last_processed_at"] = now_ts
-        if not has_custom_roi:
-            state["observation_status"] = "roi_required"
-            state["consecutive_positive"] = 0
-            state["consecutive_negative"] = 0
-            return
-        is_waterlogged = qualifies(coverage_pct, mean_prob, cov_threshold, min_conf, has_custom_roi)
-        state["observation_status"] = "suspected_waterlogging" if is_waterlogged else "below_alert_threshold"
+        decision = screening_decision(coverage_pct, mean_prob, cov_threshold, min_conf, has_custom_roi)
+        is_waterlogged = decision in ("roi_water_prediction", "suspected_waterlogging")
+        state["observation_status"] = decision
 
         # Update per-camera temporal state
         if is_waterlogged:
@@ -465,7 +475,7 @@ class WaterNetWorker:
         # Event handling:
         # Case A: Waterlogging confirmed by consecutive observations
         if state["consecutive_positive"] >= consec_req:
-            severity = self._determine_severity(coverage_pct)
+            severity = self._determine_severity(coverage_pct) if has_custom_roi else "low"
             active_id = state["active_event_id"]
 
             # Check if evidence should be saved (new event or cooldown elapsed)
@@ -497,6 +507,8 @@ class WaterNetWorker:
                 annotated_path=annot_path,
                 is_cleared=False,
             )
+            if event_id:
+                state["observation_status"] = "roi_alert_review" if has_custom_roi else "suspected_alert_review"
 
         # Case B: Sustained clearing of an active flood event
         elif state["consecutive_negative"] >= clear_consec_req and state["active_event_id"] is not None:
@@ -562,6 +574,9 @@ class WaterNetWorker:
         except Exception:
             pass
 
+        snap["estimated_full_cycle_seconds"] = round(
+            snap["monitored_cameras"] * (snap["avg_inference_ms"] / 1000.0 + self.cycle_delay_seconds), 1
+        )
         snap["model_loaded"] = bool(self.detector.model_loaded)
         snap["enabled"] = bool(self._running)
         snap["roi_configured_cameras"] = sum(bool(self.detector.get_camera_config(c["camera_key"]).get("roi_polygon")) for c in self.get_cameras())

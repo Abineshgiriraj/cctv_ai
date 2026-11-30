@@ -33,7 +33,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import pymysql
-from waternet_quality import filter_water, render_water_outline
+from waternet_quality import filter_water, render_water_outline, screening_decision, visibility_metrics
 
 # Set thread constraints for predictable CPU performance on Windows Server
 torch.set_num_threads(2)
@@ -364,11 +364,13 @@ class WaterNetDetector:
 
         # A full-frame prediction is a screening result, not road coverage.
         min_conf = max(self.min_region_confidence, float(cfg.get("min_confidence", 0.5)))
-        if not has_custom_roi:
-            det_status = "ROI not configured - screening only"
+        quality = visibility_metrics(frame)
+        decision = screening_decision(coverage_pct, mean_prob, cfg.get("water_coverage_threshold", self.default_coverage_threshold), min_conf, has_custom_roi)
+        if quality["poor_visibility"]:
+            det_status = "Unable to verify - poor visibility"
             hud_color = (0, 165, 255)
-        elif coverage_pct >= cfg.get("water_coverage_threshold", self.default_coverage_threshold) and mean_prob >= min_conf:
-            det_status = "Suspected waterlogging - review original"
+        elif decision in ("roi_water_prediction", "suspected_waterlogging"):
+            det_status = "Suspected waterlogging - review original" if not has_custom_roi else "Road ROI water prediction - review original"
             hud_color = (0, 165, 255)
         elif water_pixels > 0:
             det_status = "Possible surface water - unverified"

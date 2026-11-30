@@ -10,6 +10,7 @@ Registers Flask endpoints for the Flood Detection reporting page and all-camera 
 """
 
 import os
+import json
 from datetime import datetime
 from pathlib import Path
 from flask import Response, jsonify, request, send_file
@@ -102,7 +103,14 @@ def register_flood_routes(app, worker, store_getter, cameras_getter, camera_stat
 
         events = []
         for r in rows:
+            try:
+                meta = json.loads(r.get("metadata_json") or "{}")
+                if not isinstance(meta, dict):
+                    meta = {}
+            except (TypeError, ValueError):
+                meta = {}
             events.append({
+                "detection_scope": meta.get("detection_scope", "legacy"),
                 "id": r["id"],
                 "camera_key": r["camera_key"],
                 "camera_name": r["camera_name"] or r["camera_key"],
@@ -134,7 +142,17 @@ def register_flood_routes(app, worker, store_getter, cameras_getter, camera_stat
     def flood_status():
         """Returns runtime monitoring state across cameras."""
         with worker.lock:
-            states_copy = {k: dict(v) for k, v in worker.camera_states.items()}
+            states_copy = {k: dict(v) for k, v in worker.camera_states.copy().items()}
+        status = camera_status_getter()
+        for cam in cameras_getter():
+            key = cam["camera_key"]
+            row = states_copy.setdefault(key, {})
+            row["camera_name"] = cam.get("camera_name") or cam.get("name") or key
+            row["online"] = bool(status.get(key, {}).get("connected"))
+            if not row["online"]:
+                row["observation_status"] = "offline"
+            else:
+                row.setdefault("observation_status", "waiting")
         return jsonify({
             "ok": True,
             "telemetry": worker.get_monitoring_summary(),

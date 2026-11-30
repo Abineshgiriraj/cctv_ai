@@ -1,7 +1,7 @@
 """Offline regression tests; no checkpoint, database, or CCTV connections."""
 import unittest
 import numpy as np
-from waternet_quality import filter_water, qualifies, render_water_outline
+from waternet_quality import filter_water, qualifies, render_water_outline, visibility_metrics, screening_decision
 
 
 class WaterNetQualityTests(unittest.TestCase):
@@ -31,6 +31,14 @@ class WaterNetQualityTests(unittest.TestCase):
         out = render_water_outline(frame, mask)
         np.testing.assert_array_equal(out[0:20], frame[0:20])
         np.testing.assert_array_equal(frame, np.full_like(frame, 100))
+
+    def test_full_frame_suspected_alert(self):
+        self.assertEqual(screening_decision(25, 0.9, 15, 0.75, False), "suspected_waterlogging")
+        self.assertEqual(screening_decision(25, 0.9, 15, 0.75, True), "roi_water_prediction")
+        self.assertEqual(screening_decision(90, 0.6, 15, 0.75, False), "possible_surface_water")
+
+    def test_poor_visibility_uniform_frame(self):
+        self.assertTrue(visibility_metrics(np.full((240, 320, 3), 120, dtype=np.uint8))["poor_visibility"])
 
     def test_invalid_predictions_rejected(self):
         with self.assertRaises(ValueError):

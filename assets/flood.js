@@ -31,11 +31,17 @@
         return `${baseUrl}/analytics/flood_image/${eventId}?type=${typeStr}&t=${Date.now()}`;
     }
 
+    let statusBusy = false;
     async function checkMonitoringStatus() {
+        if (statusBusy) return;
+        statusBusy = true;
         try {
-            const res = await fetch(`${baseUrl}/analytics/flood_summary`, { cache: 'no-store' });
+            const res = await fetch(`${baseUrl}/analytics/flood_status`, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             if (res.ok) {
-                const data = await res.json();
+                const payload = await res.json();
+                const data = payload.telemetry || {};
+                renderCameraProgress(payload.cameras || {}, data);
                 
                 // KPIs
                 if (q('#kpiTotalEvents')) q('#kpiTotalEvents').textContent = data.total_flood_events || 0;
@@ -66,7 +72,21 @@
             const el = q("#floodModelStatus");
             if (el) { el.className = "report-message error"; el.textContent = "Monitoring status unavailable"; }
             console.warn('Could not fetch flood summary:', err);
-        }
+        } finally { statusBusy = false; }
+    }
+
+    function renderCameraProgress(states, telemetry) {
+        const rows = Object.entries(states);
+        const checked = rows.filter(([, s]) => s.online && s.last_processed_at).length;
+        const inferred = rows.filter(([, s]) => s.online && s.last_inference_at).length;
+        const poor = rows.filter(([, s]) => s.online && s.observation_status === "poor_visibility").length;
+        const suspected = rows.filter(([, s]) => s.online && /suspected|roi_water|roi_alert/.test(s.observation_status || "")).length;
+        if (q("#floodProgress")) q("#floodProgress").textContent = `${checked}/${telemetry.online_cameras || 0} online checked since startup`;
+        if (q("#floodLiveCounts")) q("#floodLiveCounts").textContent = `${inferred} online cameras with inference · ${poor} poor visibility · ${suspected} positive predictions · ${rows.filter(([, s]) => !s.online).length} offline`;
+        const body = q("#floodLiveRows");
+        if (!body) return;
+        const labels = {waiting:"Waiting",offline:"Offline",disabled:"Disabled",poor_visibility:"Poor visibility",waiting_for_fresh_frame:"Waiting for fresh frame",no_significant_water:"No significant water",possible_surface_water:"Possible surface water",suspected_waterlogging:"Suspected water",roi_water_prediction:"Road ROI water prediction",suspected_alert_review:"Suspected alert - review",roi_alert_review:"ROI alert - review",processing_error:"Processing error"};
+        body.innerHTML = rows.map(([key,s]) => `<tr><td>${esc(s.camera_name || key)}</td><td>${esc(labels[s.observation_status] || "Waiting")}</td><td>${s.last_coverage == null || !s.last_inference_at || !s.online ? "—" : Number(s.last_coverage).toFixed(1) + "%"}</td><td>${s.last_prob == null || !s.last_inference_at || !s.online ? "—" : Number(s.last_prob).toFixed(2)}</td><td>${s.last_processed_at ? new Date(s.last_processed_at * 1000).toLocaleTimeString() : "—"}</td></tr>`).join("");
     }
 
     async function fetchFloodCaptures() {
@@ -140,6 +160,7 @@
                 else if (ev.severity === 'medium') sevClass = 'info';
 
                 const isActive = (ev.status === 'active');
+                const scopeLabel = ev.detection_scope === "road_roi" ? "Road ROI AI alert" : ev.detection_scope === "full_frame" ? "Suspected water (full frame)" : "Historical AI alert";
                 const statusBadge = isActive 
                     ? '<span class="badge bg-danger text-uppercase"><i class="bi bi-water me-1"></i>AI alert - review</span>'
                     : '<span class="badge bg-success text-uppercase"><i class="bi bi-check-circle me-1"></i>Cleared</span>';
@@ -162,6 +183,7 @@
                             <span class="chip ${sevClass}">${esc(ev.severity.toUpperCase())}</span>
                         </div>
                         <p class="muted" style="margin:2px 0 6px; font-size:0.82rem;"><i class="bi bi-geo-alt me-1"></i>${esc(camArea)}</p>
+                        <p style="font-size:.8rem;color:#fbbf24">${esc(scopeLabel)} · ${Number(ev.water_coverage_pct).toFixed(1)}% predicted coverage · score ${Number(ev.confidence).toFixed(2)}</p>
                         <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; border-top:1px solid rgba(255,255,255,0.06); padding-top:6px; margin-top:4px;">
                             <span class="text-muted"><i class="bi bi-clock me-1"></i>${esc(ev.started_at || '')}</span>
                             ${statusBadge}

@@ -302,7 +302,7 @@ render_page_start('flood_test', 'Flood Detection – Live Test', 'Real-time CCTV
             statInference.textContent = `${data.inference_duration_ms || 0} ms`;
             statTimestamp.textContent = `Captured: ${data.frame_timestamp || '--'}`;
 
-            diagRoi.textContent = data.has_roi ? 'Active Road ROI Polygon' : 'Screening only (road ROI required for alerts)';
+            diagRoi.textContent = data.has_roi ? 'Active Road ROI Polygon' : 'Full-frame screening (suspected alerts allowed)';
             diagRoi.className = data.has_roi ? 'text-success fw-bold' : 'text-warning';
             diagLastProc.textContent = data.processed_at || '-';
 

@@ -6,15 +6,14 @@ database schema change, or model download is required. Use the root application.
 Defaults: pixel probability 0.70 (WATERNET_PIXEL_THRESHOLD), region score 0.75
 (WATERNET_MIN_REGION_CONFIDENCE). These are conservative pilot settings, not
 validated thresholds. Camera coverage settings remain in flood_camera_config.
-Cameras without a valid road ROI are screening-only, not automatic alert sources.
+Cameras without a road ROI may save suspected-water alerts after consecutive positive fresh frames. Full-frame coverage is not road coverage. Review all alerts. The quality gate is heuristic and requires local validation.
 Configure normalized polygon coordinates in the existing road_roi_polygon field
 and restart the backend to reload configuration. Do not apply a generic polygon
 to all cameras. Existing alerts and images are retained; older annotations cannot
 be improved retroactively without original masks. Review original evidence.
 
 The worker reads fresh frames immediately before inference, rejects stale and
-repeated timestamps, and prioritizes previously positive cameras within each
-round-robin cycle. This reduces stale processing; actual throughput depends on
+repeated timestamps, and selects the least recently attempted eligible camera on every job, so newly online cameras join automatically. This reduces stale processing; actual throughput depends on
 hardware. The legacy automatic flood worker is disabled by default; the existing
 test preview remains available. Strict checkpoint loading may reveal incompatible
 checkpoint/model library versions; if so, do not bypass the validation.
